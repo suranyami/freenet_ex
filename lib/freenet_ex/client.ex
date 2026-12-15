@@ -61,7 +61,10 @@ defmodule FreenetEx.Client do
   # stays in the queue so that FIFO alignment survives, but nothing is replied to.
   defmodule Pending do
     @moduledoc false
-    defstruct [:from, :ref, :timer]
+    # `key` is what the response will be matched on: `{:instance, binary}` when the
+    # request names a contract, or `:none` when it does not (and as a wildcard
+    # fallback for frames whose identity we could not read).
+    defstruct [:from, :ref, :timer, :key]
   end
 
   @doc """
@@ -194,7 +197,9 @@ defmodule FreenetEx.Client do
         timeout = timeout_override || state.timeout
         ref = make_ref()
         timer = Process.send_after(self(), {:request_timeout, ref}, timeout)
-        pending = :queue.in(%Pending{from: from, ref: ref, timer: timer}, state.pending)
+
+        pending =
+          :queue.in(%Pending{from: from, ref: ref, timer: timer, key: request_key(frame)}, state.pending)
 
         case :gun.ws_send(state.conn, state.stream, {:binary, binary}) do
           :ok ->
@@ -291,19 +296,121 @@ defmodule FreenetEx.Client do
 
   defp encode(binary) when is_binary(binary), do: {:ok, binary}
 
-  defp settle(data, %{pending: pending} = state) do
+  # Correlate on identity, not position. The node answers concurrent requests in
+  # *completion* order, so the Nth response is not the Nth request's: a slower
+  # request issued first can be answered after a faster one issued second. See
+  # docs/DESIGN.md ("Responses can arrive out of order").
+  #
+  # Preference order:
+  #   1. an entry whose key matches the response's key exactly;
+  #   2. an entry with key `:none` — a request whose identity we could not read
+  #      (a raw binary frame), or a keyless response such as `Ok`.
+  # Anything else is an orphan, and is dropped rather than handed to a caller.
+  defp settle(data, state) do
+    case decode(data) do
+      {:ok, response} -> deliver(response, byte_size(data), state)
+      {:error, reason} -> fail_oldest(state, reason)
+    end
+  end
+
+  defp deliver(response, size, %{pending: pending} = state) do
+    key = response_key(response)
+
+    case take_matching(pending, key) do
+      {nil, _rest} ->
+        Logger.warning(
+          "FreenetEx.Client: response matched no pending request " <>
+            "(key=#{inspect(key)}, #{size} bytes); discarding"
+        )
+
+        state
+
+      {%Pending{from: from, timer: timer}, rest} ->
+        cancel(timer)
+        if from, do: GenServer.reply(from, {:ok, response})
+        %{state | pending: rest}
+    end
+  end
+
+  # Undecodable: we cannot know which request it belonged to, so fail the oldest
+  # entry rather than leave a caller hanging until its timeout.
+  defp fail_oldest(%{pending: pending} = state, reason) do
     case :queue.out(pending) do
       {{:value, %Pending{from: from, timer: timer}}, rest} ->
         cancel(timer)
-        if from, do: GenServer.reply(from, decode(data))
+        if from, do: GenServer.reply(from, {:error, reason})
         %{state | pending: rest}
 
       {:empty, _} ->
-        Logger.warning("FreenetEx.Client: response with no pending request (#{byte_size(data)} bytes)")
-
+        Logger.warning("FreenetEx.Client: undecodable frame #{inspect(reason)}; discarding")
         state
     end
   end
+
+  defp take_matching(pending, key) do
+    entries = :queue.to_list(pending)
+
+    index =
+      case key do
+        :none -> Enum.find_index(entries, &(&1.key == :none))
+        exact -> Enum.find_index(entries, &(&1.key == exact))
+      end
+
+    # A response we can identify may still belong to a request whose key we could
+    # not read (a raw binary frame), so fall back to those.
+    index =
+      index ||
+        case key do
+          :none -> nil
+          _ -> Enum.find_index(entries, &(&1.key == :none))
+        end
+
+    case index do
+      nil ->
+        {nil, pending}
+
+      i ->
+        {entry, rest} = List.pop_at(entries, i)
+        {entry, :queue.from_list(rest)}
+    end
+  end
+
+  ## Correlation keys
+
+  defp request_key(%ClientRequest{client_request: {:ContractRequest, %{contract_request: {_variant, body}}}}) do
+    case Map.get(body, :key) do
+      %{} = key -> bytes_key(instance_bytes(Map.get(key, :instance)))
+      _ -> :none
+    end
+  end
+
+  defp request_key(_frame), do: :none
+
+  # NotFound carries instance_id; every contract response carries key.instance.
+  defp response_key(%WireResponse{response: {:ContractResponse, %{contract_response: {_variant, body}}}})
+       when is_map(body) do
+    cond do
+      Map.has_key?(body, :instance_id) -> bytes_key(instance_bytes(Map.get(body, :instance_id)))
+      Map.has_key?(body, :key) -> bytes_key(instance_bytes(Map.get(body, :key)))
+      true -> :none
+    end
+  end
+
+  defp response_key(_response), do: :none
+
+  defp instance_bytes(%{} = holder) do
+    holder |> Map.get(:instance, holder) |> Map.get(:data)
+  rescue
+    _ -> nil
+  end
+
+  defp instance_bytes(_other), do: nil
+
+  defp bytes_key(nil), do: :none
+  defp bytes_key([]), do: :none
+  defp bytes_key(bytes) when is_list(bytes), do: {:instance, :erlang.list_to_binary(bytes)}
+  defp bytes_key(bytes) when is_binary(bytes), do: {:instance, bytes}
+  defp bytes_key(_other), do: :none
 
   defp decode(data) do
     case WireResponse.decode(data) do

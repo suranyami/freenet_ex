@@ -74,12 +74,23 @@ instance ids, with registrations 1.5 s apart in the node log, were answered
 1.3 s apart **in the opposite order**.
 
 That makes a positional queue a correctness bug, not just a race: a caller can be
-handed another caller's response. The fix is to correlate on the identity the
-response carries — `NotFound.instance_id`, or `key.instance` on a `GetResponse`,
-`PutResponse`, `UpdateResponse`, `SubscribeResponse` or `UpdateNotification` —
-and fall back to insertion order only for frames that carry no identity (`Ok`,
-`Error`). `FreenetEx.ClientTest` has the failing case pinned as a skipped test
-until that lands.
+handed another caller's response.
+
+`FreenetEx.Client` therefore correlates on the identity each response already
+carries — `NotFound.instance_id`, or `key.instance` on a `GetResponse`,
+`PutResponse`, `UpdateResponse` or `SubscribeResponse` — with this preference
+order:
+
+1. an entry whose key matches the response's key exactly;
+2. an entry with no key, which covers a raw binary frame we could not read an
+   identity from, and keyless responses such as `Ok`;
+3. otherwise the response is an orphan: logged and discarded, never handed to a
+   caller.
+
+A tombstone (a request that timed out) keeps its slot but loses its caller, so
+its late response matches, is consumed, and goes nowhere. The reproduction lives
+in `FreenetEx.ClientTest` ("a timed-out request does not corrupt the next one")
+and passes against a live node; it fails against a positional queue.
 
 Worth reporting upstream: the SDK's documented request-ordering rule ("do not run
 several `get()` calls concurrently") is a workaround for this, and it does not

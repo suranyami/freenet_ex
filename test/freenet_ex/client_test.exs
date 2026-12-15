@@ -65,13 +65,11 @@ defmodule FreenetEx.ClientTest do
       assert Enum.all?(results, fn {sent, echoed} -> sent == echoed end)
     end
 
-    @tag :skip
     test "a timed-out request does not corrupt the next one", %{client: client} do
-      # KNOWN FAILURE, kept as the reproduction. The tombstone works, but the
-      # second caller still receives the *first* request's response because the
-      # node answers concurrent requests in completion order, not request order.
-      # Correlation must key on the identity the response carries. See
-      # docs/DESIGN.md ("Responses can arrive out of order").
+      # The reproduction for out-of-order responses. The first request expires
+      # almost immediately and leaves a tombstone; the node answers it ~7 s later,
+      # by which time a second request is in flight. Correlation is on identity,
+      # so the late response is dropped and the second caller gets its own.
       # 1 ms is short enough that the first request certainly expires, leaving a
       # tombstone in the queue. The node's reply to it must then be discarded,
       # and the next request must still be answered correctly.
