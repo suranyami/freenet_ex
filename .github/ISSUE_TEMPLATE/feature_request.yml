@@ -1,0 +1,37 @@
+name: Feature or API proposal
+description: A capability the library should have, or a shape its API should take.
+labels: ["proposal", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This library is deliberately small. A proposal needs to say why the
+        capability belongs *here* rather than in a user's application — see
+        docs/ARCHITECTURE.md for what the boundary is.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What can't be expressed today, for a real use case.
+    validations:
+      required: true
+  - type: textarea
+    id: shape
+    attributes:
+      label: Proposed API
+      description: The function signature and its return type, as you would like to call it.
+      render: elixir
+  - type: textarea
+    id: boundary
+    attributes:
+      label: Why this belongs in the library
+      description: |
+        What would a caller otherwise have to reimplement, and how much of it?
+        If the answer is "nothing", it probably belongs in the caller.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Including "do nothing" and what that costs.

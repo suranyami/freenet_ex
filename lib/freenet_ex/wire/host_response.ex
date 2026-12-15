@@ -42,13 +42,9 @@ defmodule FreenetEx.Wire.HostResponse do
           )
 
   @doc false
+  # The schema term is handed to FreenetEx.Wire.Codec, which is the only module
+  # that calls Flatbuffer's raising runtime API.
   def schema, do: @schema
-
-  @doc false
-  def to_binary(%{} = value), do: Flatbuffer.to_binary(value, @schema)
-
-  @doc false
-  def read(buffer), do: Flatbuffer.read(buffer, @schema)
 
   @contract_response "host_response.ContractResponse"
 

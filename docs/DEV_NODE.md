@@ -30,8 +30,17 @@ $ freenet network \
     --ws-api-address 127.0.0.1 --ws-api-port 7509 \
     --data-dir ~/src/freenet-dev/data \
     --log-dir ~/src/freenet-dev/logs \
-    --hosting-disk-pct 0.05
+    --hosting-disk-pct 0.05 \
+    --disable-auto-update
 ```
+
+- **`--disable-auto-update` is not optional for a hand-run node.** Without a
+  supervisor the node checks for a new release, finds one, and **exits with code
+  42** — `Update 0.2.178 detected; exiting with code 42` in the log — expecting
+  whatever launched it to run `freenet update` and restart. Run it by hand and the
+  node simply dies, mid-test, which presents as a client that cannot connect.
+  The upstream help text is explicit that a *release* node must not set this flag;
+  a pinned development node must. Re-vendor the tarball deliberately instead.
 
 - **Loopback only.** The client API is fully privileged — no per-connection auth,
   and anything that reaches it can read and write contract state and use the

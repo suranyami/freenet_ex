@@ -13,6 +13,15 @@ defmodule FreenetEx.ClientTest do
   frame that is *correct*, which no amount of round-tripping against ourselves
   proves. That is also why these tests are slow — a negative `Get` is a network
   lookup taking seconds, not a cache miss.
+
+  ## Known flake risk
+
+  "a timed-out request does not corrupt the next one" holds two network lookups in
+  the air at once, so its duration is whatever the node's retry loops take — tens of
+  seconds, occasionally longer. The honest fix is a transport seam (inject the
+  frame source) so correlation can be tested deterministically; until then this test
+  is the one to suspect first if the suite goes red without a code change. Do not
+  "fix" it by relaxing the assertion.
   """
 
   use ExUnit.Case, async: false
@@ -83,7 +92,7 @@ defmodule FreenetEx.ClientTest do
       {:ok, frame} = frame_for(instance)
 
       assert {:ok, %NotFound{instance_id: ^instance}} =
-               Client.request(client, frame, timeout: 60_000)
+               Client.request(client, frame, timeout: 120_000)
     end
   end
 end

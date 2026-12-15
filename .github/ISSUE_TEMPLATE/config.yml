@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Freenet itself
+    url: https://freenet.org
+    about: The network, the node, contracts and delegates — not this Elixir client.
+  - name: Node client API documentation
+    url: https://freenet.org/build/manual/
+    about: The protocol this library speaks.

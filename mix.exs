@@ -103,8 +103,11 @@ defmodule FreenetEx.MixProject do
         "README.md",
         "CHANGELOG.md",
         "ATTRIBUTION.md",
+        "docs/ARCHITECTURE.md",
         "docs/DESIGN.md",
-        "docs/DEV_NODE.md"
+        "docs/DEV_NODE.md",
+        "docs/CI.md",
+        "docs/FACTORY.md"
       ]
     ]
   end

@@ -1,0 +1,7 @@
+# Every change needs the maintainer: this repo's value is its coherence.
+*       @suranyami
+
+# Wire-format changes are the ones that break silently, so they are never
+# reviewed by default.
+/lib/freenet_ex/wire/   @suranyami
+/priv/fbs/              @suranyami

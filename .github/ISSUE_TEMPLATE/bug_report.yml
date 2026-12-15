@@ -1,0 +1,46 @@
+name: Bug report
+description: Something behaves differently from what the documentation says.
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before filing: run `mix precommit.fast` and `mix test`. If a node is
+        involved, include its version (`freenet --version`) — most wire bugs are
+        node-version bugs.
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: Quote the documentation, typespec or example you were following.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: Paste the error tuple or the failing assertion, not a summary.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: The smallest script that shows it. `mix run -e '...'` is ideal.
+      render: elixir
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: "Elixir / OTP / freenet_ex / node (`freenet --version` if a node was involved)"
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I am not reporting a `:not_found` that arrived within a few seconds — that is a network lookup, not a bug.
+          required: true
