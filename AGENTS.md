@@ -48,6 +48,21 @@ repo exists to avoid.
 - **Integration tests are tagged `:node`** and excluded from `mix test`. They need
   a running node: `mix test --include node`, see `docs/DEV_NODE.md`.
 
+## House rules (from `elixir-standards`)
+
+The full set lives in `~/src/elixir-standards/elixir/AGENTS.general.md`; the ones
+that bite here:
+
+- **Pattern matching over control flow.** No `cond`; no `case` when a function
+  head or `with` will do; no `if/else` to branch on data shape.
+- **`Logger`, never `IO.puts`/`IO.warn`** in library code.
+- **No process dictionary.** State is passed explicitly — this library already
+  keeps everything in one GenServer's state, and that is the pattern.
+- **Never `Process.sleep/1` in tests.** Our integration tests are slow because
+  the *node* is slow, not because we wait on a timer.
+- **A gate that is red on arrival is not a gate.** Hence no dialyzer, and
+  `DuplicatedCode` stays advisory.
+
 ## Quality gates (all run in CI)
 
 ```console

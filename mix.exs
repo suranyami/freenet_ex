@@ -10,6 +10,7 @@ defmodule FreenetEx.MixProject do
       version: @version,
       elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
+      aliases: aliases(),
       deps: deps(),
       description: description(),
       package: package(),
@@ -18,6 +19,10 @@ defmodule FreenetEx.MixProject do
       docs: docs(),
       usage_rules: usage_rules()
     ]
+  end
+
+  def cli do
+    [preferred_envs: [precommit: :test, "precommit.fast": :test]]
   end
 
   def application do
@@ -56,6 +61,23 @@ defmodule FreenetEx.MixProject do
         "Freenet" => "https://freenet.org",
         "Manual" => "https://freenet.org/build/manual/"
       }
+    ]
+  end
+
+  # Two gates, wired to the tracked hooks in .githooks/ (see scripts/setup-githooks.sh).
+  # `precommit.fast` is the pre-commit hook: seconds, so committing stays cheap.
+  # `precommit` is the pre-push hook.
+  #
+  # dialyzer is deliberately absent: it is not wired in here, and a gate that is
+  # red on arrival gets disabled instead of satisfied. See docs/DESIGN.md.
+  defp aliases do
+    [
+      "precommit.fast": [
+        "compile --warnings-as-errors",
+        "format --check-formatted",
+        "credo -a --strict"
+      ],
+      precommit: ["precommit.fast", "test"]
     ]
   end
 
