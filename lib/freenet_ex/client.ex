@@ -2,52 +2,38 @@ defmodule FreenetEx.Client do
   @moduledoc """
   A connection to a Freenet node's WebSocket client API.
 
-  One process holds one WebSocket to the node and serializes requests over it.
-  Start it under your own supervision tree:
+  One process holds one WebSocket. Start it under your own supervision tree:
 
-      children = [
-        {FreenetEx.Client, url: "ws://127.0.0.1:7509/v1/contract/command", name: MyNode}
-      ]
+      children = [{FreenetEx.Client, name: MyNode}]
 
-  ## Why requests are serialized
+  ## Why requests are correlated, not queued positionally
 
-  The node's responses carry no request identifier — nothing on the wire says
-  *which* request a `HostResponse` answers. The TypeScript SDK settles the Nth
-  pending `get()` with the Nth `GetResponse`, so concurrent requests are
-  delivered to the wrong caller. This module keeps the same FIFO ordering (it is
-  the only thing the protocol offers) but does two things the SDK does not:
+  Responses carry no request identifier, and the node answers concurrent requests
+  in *completion* order — a slow request issued first can be answered after a fast
+  one issued second. So a response is matched to a pending request by the identity
+  it already carries (`NotFound.instance_id`, `key.instance` on `GetResponse` or
+  `PutResponse`), never by arrival order. A response that matches nothing is
+  logged and discarded; it is never handed to a caller.
 
-    * requests are queued inside one process, so ordering cannot be perturbed by
-      callers issuing them concurrently;
-    * a request that times out leaves a **tombstone** in the queue, so the
-      response that eventually arrives is discarded instead of being handed to
-      the next caller.
+  A request that times out leaves a tombstone: the slot stays so its late response
+  is consumed rather than misdelivered, but the caller has already been told.
 
-  The second point is the difference between "a timeout is a timeout here" and
-  "a timeout silently corrupts every later response".
+  ## The node's API is privileged
 
-  ## The API is privileged
-
-  Anything that can reach the node's port can read and write contract state,
-  drive delegates and use its key material. There is no per-connection
-  authentication. Keep the node on loopback (its default) and treat the URL as
-  you would an SSH destination.
+  Anything that can reach the node's port can read and write contract state, drive
+  delegates and use its key material. There is no per-connection authentication.
+  The node binds loopback by default; keep it that way.
   """
 
   use GenServer
 
-  alias FreenetEx.Wire.ClientRequest.ClientRequest
-  alias FreenetEx.Wire.ClientRequest.ContractInstanceId
-  alias FreenetEx.Wire.ClientRequest.ContractKey
-  alias FreenetEx.Wire.ClientRequest.ContractRequest
-  alias FreenetEx.Wire.ClientRequest.Get
-  alias FreenetEx.Wire.HostResponse.GetResponse
-
-  # Note: `FreenetEx.Wire.HostResponse` is a *namespace*, and the root table is
-  # `FreenetEx.Wire.HostResponse.HostResponse`. Aliasing the namespace under the
-  # short name shadows the table and produces "module not available" at compile
-  # time rather than a clear error.
-  alias FreenetEx.Wire.HostResponse.HostResponse, as: WireResponse
+  alias FreenetEx.ContractKey
+  alias FreenetEx.Error
+  alias FreenetEx.GetResponse
+  alias FreenetEx.NotFound
+  alias FreenetEx.PutResponse
+  alias FreenetEx.Wire.ClientRequest
+  alias FreenetEx.Wire.HostResponse
 
   require Logger
 
@@ -57,14 +43,13 @@ defmodule FreenetEx.Client do
   @typedoc "A client process name or pid."
   @type client :: GenServer.server()
 
-  # A queued request. `from` is nil once the request has timed out: the slot
-  # stays in the queue so that FIFO alignment survives, but nothing is replied to.
+  @typedoc "What a response is matched on. `:none` matches by position only."
+  @type correlation :: {:instance, <<_::256>>} | :none
+
   defmodule Pending do
     @moduledoc false
-    # `key` is what the response will be matched on: `{:instance, binary}` when the
-    # request names a contract, or `:none` when it does not (and as a wildcard
-    # fallback for frames whose identity we could not read).
-    defstruct [:from, :ref, :timer, :key]
+    @enforce_keys [:from, :ref, :timer, :correlation]
+    defstruct [:from, :ref, :timer, :correlation]
   end
 
   @doc """
@@ -73,8 +58,8 @@ defmodule FreenetEx.Client do
   ## Options
 
     * `:url` — the node's command WebSocket. Defaults to `#{@default_url}`.
-    * `:timeout` — per-request timeout in milliseconds. Defaults to `30_000`,
-      matching the TypeScript SDK.
+    * `:timeout` — per-request timeout in milliseconds. Default `30_000`, because
+      a negative `Get` is a multi-second network lookup rather than a local miss.
     * `:name` — optional registered name.
 
   """
@@ -82,10 +67,9 @@ defmodule FreenetEx.Client do
   def start_link(opts \\ []) do
     {name, opts} = Keyword.pop(opts, :name)
 
-    if name do
-      GenServer.start_link(__MODULE__, opts, name: name)
-    else
-      GenServer.start_link(__MODULE__, opts)
+    case name do
+      nil -> GenServer.start_link(__MODULE__, opts)
+      name -> GenServer.start_link(__MODULE__, opts, name: name)
     end
   end
 
@@ -97,121 +81,106 @@ defmodule FreenetEx.Client do
   @doc """
   Fetch a contract's state.
 
-  `key` may be a 32-byte contract instance id (binary) or a
-  `FreenetEx.Wire.ClientRequest.ContractKey`.
+  `key` may be a `FreenetEx.ContractKey` or a bare 32-byte instance id.
 
-  Returns `{:ok, %GetResponse{}}` when the node has the contract and
+  Returns `{:ok, %FreenetEx.GetResponse{}}` when the node has the contract, and
   `{:error, :not_found}` when it does not.
 
-  ## A negative result is a network lookup, not a local miss
+  ## A negative result is a network lookup
 
-  `:not_found` means *this node does not have it*. The node does not answer that
-  from local state: it runs a retry loop across the network before giving up,
-  which took **5-8 seconds** against a live node when measured. Requests
-  therefore need a timeout in tens of seconds, which is why the default is 30 s.
-  A caller that sets 3 s will see `:timeout` for every negative result and
-  conclude the client is broken.
+  `:not_found` means *this node does not have it*, and the node establishes that by
+  retrying across peers — measured at 5-8 seconds against a live node, longer when
+  it is busy. Timeouts belong in tens of seconds; the default is 30 s.
 
   ## Options
 
-    * `:fetch_contract` — ask for the contract's WASM as well. Default `false`.
-    * `:subscribe` — subscribe to subsequent updates. Default `false`.
+    * `:fetch_contract` — ask for the contract's WASM too. Default `false`.
+    * `:subscribe` — subscribe to later updates. Default `false`.
     * `:blocking_subscribe` — keep the subscriber pinned on the network.
       Default `false`.
-    * `:timeout` — override the client's request timeout for this call.
+    * `:timeout` — override the client's timeout for this call.
 
   """
-  @spec get(client(), binary() | struct(), keyword()) ::
-          {:ok, struct()} | {:error, :not_found} | {:error, term()}
+  @spec get(client(), ContractKey.t() | binary(), keyword()) ::
+          {:ok, GetResponse.t()} | {:error, :not_found} | {:error, term()}
   def get(client, key, opts \\ []) do
-    frame = %ClientRequest{
-      client_request:
-        {:ContractRequest,
-         %ContractRequest{
-           contract_request:
-             {:Get,
-              %Get{
-                key: contract_key(key),
-                fetch_contract: Keyword.get(opts, :fetch_contract, false),
-                subscribe: Keyword.get(opts, :subscribe, false),
-                blocking_subscribe: Keyword.get(opts, :blocking_subscribe, false)
-              }}
-         }}
-    }
-
-    with {:ok, response} <- request(client, frame, opts) do
-      case response.response do
-        {:ContractResponse, %{contract_response: {_variant, %GetResponse{} = get}}} ->
-          {:ok, get}
-
-        {:ContractResponse, %{contract_response: {:NotFound, _}}} ->
-          {:error, :not_found}
-
-        other ->
-          {:error, {:unexpected_response, other}}
-      end
+    with {:ok, key} <- ContractKey.fetch(key),
+         {:ok, frame} <- ClientRequest.get_frame(key, opts),
+         {:ok, response} <- call(client, frame, {:instance, key.instance}, opts) do
+      interpret(response)
     end
   end
 
   ## Callbacks
 
   @doc """
-  Send an arbitrary `ClientRequest` and return the decoded `HostResponse`.
+  Send an already-encoded frame and return the decoded response.
 
-  The escape hatch for frames this module does not wrap yet. `frame` may be a
-  `%FreenetEx.Wire.ClientRequest.ClientRequest{}` or an already-encoded binary.
+  The escape hatch for frames this module does not wrap yet. `frame` is a binary
+  from `FreenetEx.Wire.ClientRequest` or your own codec call.
+
+  The frame is opaque here, so its response can only be matched by position — use
+  `get/3` (or another wrapper that knows the contract) when you need reliable
+  correlation under concurrency.
   """
-  @spec request(client(), struct() | binary(), keyword()) :: {:ok, struct()} | {:error, term()}
-  def request(client, frame, opts \\ []) do
+  @spec request(client(), binary(), keyword()) :: {:ok, FreenetEx.response()} | {:error, term()}
+  def request(client, frame, opts \\ []) when is_binary(frame) do
+    call(client, frame, :none, opts)
+  end
+
+  defp interpret(%GetResponse{} = response), do: {:ok, response}
+  defp interpret(%NotFound{}), do: {:error, :not_found}
+  defp interpret(%Error{message: message}), do: {:error, {:host_error, message}}
+  defp interpret(other), do: {:error, {:unexpected_response, other}}
+
+  defp call(client, frame, correlation, opts) do
     timeout = Keyword.get(opts, :timeout)
 
-    call_timeout =
-      case timeout do
-        nil -> @default_timeout + 5_000
-        t -> t + 5_000
-      end
-
-    GenServer.call(client, {:request, frame, timeout}, call_timeout)
+    GenServer.call(client, {:request, frame, correlation, timeout}, call_timeout(timeout))
   end
+
+  defp call_timeout(nil), do: @default_timeout + 5_000
+  defp call_timeout(timeout) when is_integer(timeout), do: timeout + 5_000
 
   @impl true
   def init(opts) do
     url = Keyword.get(opts, :url, @default_url)
 
-    with {:ok, conn, stream} <- connect(url) do
-      {:ok,
-       %{
-         url: url,
-         conn: conn,
-         stream: stream,
-         timeout: Keyword.get(opts, :timeout, @default_timeout),
-         pending: :queue.new()
-       }}
+    case connect(url) do
+      {:ok, conn, stream} ->
+        {:ok,
+         %{
+           conn: conn,
+           stream: stream,
+           timeout: Keyword.get(opts, :timeout, @default_timeout),
+           pending: :queue.new()
+         }}
+
+      {:error, reason} ->
+        {:stop, reason}
     end
   end
 
   @impl true
-  def handle_call({:request, frame, timeout_override}, from, state) do
-    case encode(frame) do
-      {:ok, binary} ->
-        timeout = timeout_override || state.timeout
-        ref = make_ref()
-        timer = Process.send_after(self(), {:request_timeout, ref}, timeout)
+  def handle_call({:request, frame, correlation, timeout}, from, state) do
+    timeout = timeout || state.timeout
+    ref = make_ref()
+    timer = Process.send_after(self(), {:request_timeout, ref}, timeout)
 
-        pending =
-          :queue.in(%Pending{from: from, ref: ref, timer: timer, key: request_key(frame)}, state.pending)
+    pending =
+      :queue.in(
+        %Pending{from: from, ref: ref, timer: timer, correlation: correlation},
+        state.pending
+      )
 
-        case :gun.ws_send(state.conn, state.stream, {:binary, binary}) do
-          :ok ->
-            {:noreply, %{state | pending: pending}}
-
-          {:error, reason} ->
-            Process.cancel_timer(timer)
-            {:reply, {:error, {:send_failed, reason}}, state}
-        end
+    case :gun.ws_send(state.conn, state.stream, {:binary, frame}) do
+      ## Connection
+      :ok ->
+        {:noreply, %{state | pending: pending}}
 
       {:error, reason} ->
-        {:reply, {:error, reason}, state}
+        cancel(timer)
+        {:reply, {:error, {:send_failed, reason}}, state}
     end
   end
 
@@ -221,20 +190,17 @@ defmodule FreenetEx.Client do
   end
 
   def handle_info({:gun_ws, _conn, _stream, {:text, text}}, state) do
-    # Binary frames carry the contract; a text frame is worth logging rather
-    # than letting it desynchronise the queue.
-    ## Internals
-
+    # Binary frames carry the contract; a text frame should not silently
+    # desynchronise the queue, so it is reported rather than ignored.
     Logger.warning("FreenetEx.Client: unexpected text frame #{inspect(text, limit: 5)}")
     {:noreply, state}
   end
 
   def handle_info({:request_timeout, ref}, state) do
-    pending = expire(state.pending, ref)
-    {:noreply, %{state | pending: pending}}
+    {:noreply, %{state | pending: expire(state.pending, ref)}}
   end
 
-  def handle_info({:gun_down, conn, _proto, reason, _killed}, %{conn: conn} = state) do
+  def handle_info({:gun_down, conn, _protocol, reason, _killed}, %{conn: conn} = state) do
     fail_all(state, {:connection_lost, reason})
     {:stop, {:connection_lost, reason}, %{state | pending: :queue.new()}}
   end
@@ -243,6 +209,8 @@ defmodule FreenetEx.Client do
     fail_all(state, {:send_failed, reason})
     {:stop, {:gun_error, reason}, state}
   end
+
+  ## Response correlation
 
   def handle_info(_other, state), do: {:noreply, state}
 
@@ -259,86 +227,69 @@ defmodule FreenetEx.Client do
     path = uri.path || "/v1/contract/command"
     transport = if uri.scheme in ["wss", "https"], do: :tls, else: :tcp
 
+    with {:ok, conn} <- open(host, port, transport),
+         {:ok, _protocol} <- :gun.await_up(conn, 10_000) do
+      upgrade(conn, path)
+    end
+  end
+
+  defp open(host, port, transport) do
     case :gun.open(String.to_charlist(host), port, %{protocols: [:http], transport: transport}) do
-      {:ok, conn} ->
-        case :gun.await_up(conn, 10_000) do
-          {:ok, _} ->
-            stream = :gun.ws_upgrade(conn, String.to_charlist(path))
-
-            receive do
-              {:gun_upgrade, ^conn, ^stream, _protocols, _headers} ->
-                {:ok, conn, stream}
-
-              {:gun_response, ^conn, ^stream, _fin, status, headers} ->
-                {:error, {:upgrade_refused, status, headers}}
-
-              {:gun_error, ^conn, reason} ->
-                {:error, {:upgrade_failed, reason}}
-            after
-              10_000 -> {:error, :upgrade_timeout}
-            end
-
-          {:error, reason} ->
-            {:error, {:connect_failed, reason}}
-        end
-
-      {:error, reason} ->
-        {:error, {:connect_failed, reason}}
+      {:ok, conn} -> {:ok, conn}
+      {:error, reason} -> {:error, {:connect_failed, reason}}
     end
   end
 
-  defp encode(%ClientRequest{} = frame) do
-    case ClientRequest.encode(frame) do
-      {:ok, binary} -> {:ok, binary}
-      {:error, reason} -> {:error, {:encode_failed, reason}}
+  defp upgrade(conn, path) do
+    stream = :gun.ws_upgrade(conn, String.to_charlist(path))
+
+    receive do
+      {:gun_upgrade, ^conn, ^stream, _protocols, _headers} ->
+        {:ok, conn, stream}
+
+      {:gun_response, ^conn, ^stream, _fin, status, headers} ->
+        {:error, {:upgrade_refused, status, headers}}
+
+      {:gun_error, ^conn, reason} ->
+        {:error, {:upgrade_failed, reason}}
+    after
+      10_000 -> {:error, :upgrade_timeout}
     end
   end
 
-  defp encode(binary) when is_binary(binary), do: {:ok, binary}
-
-  # Correlate on identity, not position. The node answers concurrent requests in
-  # *completion* order, so the Nth response is not the Nth request's: a slower
-  # request issued first can be answered after a faster one issued second. See
-  # docs/DESIGN.md ("Responses can arrive out of order").
-  #
-  # Preference order:
-  #   1. an entry whose key matches the response's key exactly;
-  #   2. an entry with key `:none` — a request whose identity we could not read
-  #      (a raw binary frame), or a keyless response such as `Ok`.
-  # Anything else is an orphan, and is dropped rather than handed to a caller.
   defp settle(data, state) do
-    case decode(data) do
+    case HostResponse.decode(data) do
       {:ok, response} -> deliver(response, byte_size(data), state)
       {:error, reason} -> fail_oldest(state, reason)
     end
   end
 
   defp deliver(response, size, %{pending: pending} = state) do
-    key = response_key(response)
+    correlation = correlation_of(response)
 
-    case take_matching(pending, key) do
+    case take_matching(pending, correlation) do
       {nil, _rest} ->
         Logger.warning(
           "FreenetEx.Client: response matched no pending request " <>
-            "(key=#{inspect(key)}, #{size} bytes); discarding"
+            "(correlation=#{inspect(correlation)}, #{size} bytes); discarding"
         )
 
         state
 
-      {%Pending{from: from, timer: timer}, rest} ->
-        cancel(timer)
-        if from, do: GenServer.reply(from, {:ok, response})
+      {%Pending{} = entry, rest} ->
+        cancel(entry.timer)
+        reply_to(entry, {:ok, response})
         %{state | pending: rest}
     end
   end
 
-  # Undecodable: we cannot know which request it belonged to, so fail the oldest
-  # entry rather than leave a caller hanging until its timeout.
+  # An undecodable frame cannot be attributed, so fail the oldest request rather
+  # than leave a caller waiting for its timeout.
   defp fail_oldest(%{pending: pending} = state, reason) do
     case :queue.out(pending) do
-      {{:value, %Pending{from: from, timer: timer}}, rest} ->
-        cancel(timer)
-        if from, do: GenServer.reply(from, {:error, reason})
+      {{:value, %Pending{} = entry}, rest} ->
+        cancel(entry.timer)
+        reply_to(entry, {:error, reason})
         %{state | pending: rest}
 
       {:empty, _} ->
@@ -347,118 +298,66 @@ defmodule FreenetEx.Client do
     end
   end
 
-  defp take_matching(pending, key) do
+  defp correlation_of(%NotFound{instance_id: instance_id}), do: {:instance, instance_id}
+  defp correlation_of(%GetResponse{key: %ContractKey{instance: instance}}), do: {:instance, instance}
+  defp correlation_of(%PutResponse{key: %ContractKey{instance: instance}}), do: {:instance, instance}
+  defp correlation_of(_response), do: :none
+
+  defp take_matching(pending, correlation) do
     entries = :queue.to_list(pending)
 
     index =
-      case key do
-        :none -> Enum.find_index(entries, &(&1.key == :none))
-        exact -> Enum.find_index(entries, &(&1.key == exact))
-      end
-
-    # A response we can identify may still belong to a request whose key we could
-    # not read (a raw binary frame), so fall back to those.
-    index =
-      index ||
-        case key do
-          :none -> nil
-          _ -> Enum.find_index(entries, &(&1.key == :none))
-        end
+      Enum.find_index(entries, &(&1.correlation == correlation)) ||
+        keyless_index(entries, correlation)
 
     case index do
       nil ->
         {nil, pending}
 
-      i ->
-        {entry, rest} = List.pop_at(entries, i)
+      index ->
+        {entry, rest} = List.pop_at(entries, index)
         {entry, :queue.from_list(rest)}
     end
   end
 
-  ## Correlation keys
+  # A response we can identify may belong to a request whose identity we could not
+  # read (a raw frame via request/3), so fall back to those.
+  defp keyless_index(_entries, :none), do: nil
+  defp keyless_index(entries, _correlation), do: Enum.find_index(entries, &(&1.correlation == :none))
 
-  defp request_key(%ClientRequest{client_request: {:ContractRequest, %{contract_request: {_variant, body}}}}) do
-    case Map.get(body, :key) do
-      %{} = key -> bytes_key(instance_bytes(Map.get(key, :instance)))
-      _ -> :none
-    end
-  end
+  ## Timers
 
-  defp request_key(_frame), do: :none
-
-  # NotFound carries instance_id; every contract response carries key.instance.
-  defp response_key(%WireResponse{response: {:ContractResponse, %{contract_response: {_variant, body}}}})
-       when is_map(body) do
-    cond do
-      Map.has_key?(body, :instance_id) -> bytes_key(instance_bytes(Map.get(body, :instance_id)))
-      Map.has_key?(body, :key) -> bytes_key(instance_bytes(Map.get(body, :key)))
-      true -> :none
-    end
-  end
-
-  defp response_key(_response), do: :none
-
-  defp instance_bytes(%{} = holder) do
-    holder |> Map.get(:instance, holder) |> Map.get(:data)
-  rescue
-    _ -> nil
-  end
-
-  defp instance_bytes(_other), do: nil
-
-  defp bytes_key(nil), do: :none
-  defp bytes_key([]), do: :none
-  defp bytes_key(bytes) when is_list(bytes), do: {:instance, :erlang.list_to_binary(bytes)}
-  defp bytes_key(bytes) when is_binary(bytes), do: {:instance, bytes}
-  defp bytes_key(_other), do: :none
-
-  defp decode(data) do
-    case WireResponse.decode(data) do
-      {:ok, response} -> {:ok, response}
-      {:error, {:malformed_buffer, e}} -> {:error, {:decode_failed, Exception.message(e)}}
-    end
-  end
-
-  # Reply to the caller with a timeout and leave a tombstone in the slot, so the
-  # response that eventually arrives is dropped rather than misdelivered.
+  # Reply to the caller with a timeout and leave a tombstone, so the response that
+  # eventually arrives is dropped rather than misdelivered.
   defp expire(pending, ref) do
     pending
     |> :queue.to_list()
-    |> Enum.map(fn
-      %Pending{ref: ^ref, from: from} = entry ->
-        if from, do: GenServer.reply(from, {:error, :timeout})
-        %{entry | from: nil, timer: nil}
-
-      other ->
-        other
-    end)
+    |> Enum.map(&maybe_expire(&1, ref))
     |> :queue.from_list()
   end
 
-  defp fail_all(state, reason) do
-    state.pending
-    |> :queue.to_list()
-    |> Enum.each(fn
-      %Pending{from: from, timer: timer} ->
-        cancel(timer)
-        if from, do: GenServer.reply(from, {:error, reason})
-
-      _ ->
-        :ok
-    end)
+  defp maybe_expire(%Pending{ref: ref} = entry, ref) do
+    reply_to(entry, {:error, :timeout})
+    %{entry | from: nil, timer: nil}
   end
+
+  defp maybe_expire(entry, _ref), do: entry
+
+  defp fail_all(state, reason) do
+    Enum.each(:queue.to_list(state.pending), &fail(&1, reason))
+  end
+
+  defp fail(%Pending{} = entry, reason) do
+    cancel(entry.timer)
+    reply_to(entry, {:error, reason})
+  end
+
+  # `from` is `{pid, tag}`, and a tombstone has already replied to its caller —
+  # replying again would send a stale message to a pid that has moved on, or
+  # crash on `nil`. One place decides what "reply" means.
+  defp reply_to(%Pending{from: nil}, _message), do: :ok
+  defp reply_to(%Pending{from: from}, message), do: GenServer.reply(from, message)
 
   defp cancel(nil), do: :ok
   defp cancel(timer), do: Process.cancel_timer(timer)
-
-  defp contract_key(%ContractKey{} = key), do: key
-
-  defp contract_key(instance) when is_binary(instance) and byte_size(instance) == 32 do
-    %ContractKey{instance: %ContractInstanceId{data: FreenetEx.bin_to_wire(instance)}, code: nil}
-  end
-
-  defp contract_key(other) do
-    raise ArgumentError,
-          "expected a 32-byte contract instance id or a ContractKey, got: #{inspect(other)}"
-  end
 end

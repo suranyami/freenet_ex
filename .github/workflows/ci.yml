@@ -50,12 +50,15 @@ jobs:
       - name: Test
         run: mix test
 
-      - name: Generated files are up to date
+      # There is no generated Elixir to drift: `flatbuffer` compiles the schema
+      # at compile time. What can drift is the alias-normalised schema copy and
+      # the managed section of AGENTS.md, so both are re-derived and diffed.
+      - name: Derived files are up to date
         run: |
-          ./scripts/gen_wire.sh
+          ./scripts/derive_schemas.sh
           mix usage_rules.sync --yes
-          git diff --exit-code -- lib/freenet_ex/wire AGENTS.md \
-            || { echo "::error::Generated files are stale — run ./scripts/gen_wire.sh and mix usage_rules.sync, then commit"; exit 1; }
+          git diff --exit-code -- priv/fbs/derived AGENTS.md \
+            || { echo "::error::Derived files are stale — run ./scripts/derive_schemas.sh and mix usage_rules.sync, then commit"; exit 1; }
 
       - name: Build docs
         run: mix docs

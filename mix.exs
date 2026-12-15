@@ -34,7 +34,10 @@ defmodule FreenetEx.MixProject do
   defp deps do
     [
       {:gun, "~> 2.1"},
-      {:flatbuf, "~> 0.1.0", only: [:dev, :test], runtime: false},
+      # Schema compiled into modules at compile time: no generated files to
+      # commit, lint or drift-check. Chosen over :flatbuf for the flatc interop
+      # tests and correct include/namespace handling. See docs/DESIGN.md.
+      {:flatbuffer, "~> 0.6.1"},
       # Tooling. dev/test only, never in the release path.
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:styler, "~> 1.12", only: [:dev, :test], runtime: false},

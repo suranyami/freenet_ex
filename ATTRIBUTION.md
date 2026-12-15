@@ -14,13 +14,25 @@ Vendored verbatim from [`freenet/freenet-stdlib`](https://github.com/freenet/fre
 - Upstream licence: LGPL-3.0 (see `freenet-stdlib/LICENSE.md`)
 - Copyright: Freenet Project Inc. and contributors
 
-These files are **not modified**. `scripts/gen_wire.sh` regenerates the codec from
-them; CI fails when the committed output drifts from a fresh regeneration.
+These files are **not modified**. They are the provenance record; nothing
+compiles them directly.
 
-## Generated code (`lib/freenet_ex/wire/`)
+## Derived schemas (`priv/fbs/derived/`)
 
-Produced by [`flatbuf`](https://hex.pm/packages/flatbuf) (Apache-2.0) from the
-schemas above. Every generated file carries a `Do not edit` notice.
+Produced from the files above by `scripts/derive_schemas.sh`, which expands the
+FlatBuffers type aliases (`uint32` → `uint`, and the rest of the
+`int8`/`uint64`/`float32` family) because [`flatbuffer`](https://hex.pm/packages/flatbuffer)
+0.6.1 (MIT) rejects them. Seven fields in `freenet-stdlib` use `uint32`.
+
+The transform is mechanical and CI re-runs it and fails on a diff, so the derived
+copy cannot drift from the vendored original. Delete this mechanism once the alias
+support lands upstream.
+
+## Codec
+
+There is **no generated Elixir** in this repository. `flatbuffer` reads the derived
+schemas at compile time and specialises readers and writers into
+`FreenetEx.Wire.ClientRequest` and `FreenetEx.Wire.HostResponse`.
 
 Because this repository redistributes the schemas, the package is licensed
 LGPL-3.0-or-later as a whole.

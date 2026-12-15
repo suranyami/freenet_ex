@@ -1,0 +1,122 @@
+include "common.fbs";
+namespace host_response;
+
+table GetResponse {
+  key: common.ContractKey(required);
+  contract: common.ContractContainer;
+  state: [ubyte](required);
+}
+
+table PutResponse {
+  key: common.ContractKey(required);
+}
+
+table UpdateNotification {
+  key: common.ContractKey(required);
+  update: common.UpdateData(required);
+}
+
+table UpdateResponse {
+  key: common.ContractKey(required);
+  summary: [ubyte](required);
+}
+
+table NotFound {
+  instance_id: common.ContractInstanceId(required);
+}
+
+table SubscribeResponse {
+  key: common.ContractKey(required);
+  subscribed: bool;
+}
+
+union ContractResponseType {
+  GetResponse,
+  PutResponse,
+  UpdateNotification,
+  UpdateResponse,
+  NotFound,
+  SubscribeResponse
+}
+
+table ContractResponse {
+  contract_response: ContractResponseType(required);
+}
+
+// New definitions start here
+
+table DelegateKey {
+    key: [ubyte](required);
+    code_hash: [ubyte](required);
+}
+
+table UserInputRequest {
+    request_id: uint;
+    message:[ubyte](required);
+    responses:[ClientResponse](required);
+}
+
+// New definitions end here
+
+table ClientResponse {
+    data: [ubyte];
+}
+
+table RequestUserInput {
+    request_id: uint;
+    message:[ubyte];
+    responses:[ClientResponse](required);
+}
+
+table ContextUpdated {
+    context: [ubyte](required);
+}
+
+union OutboundDelegateMsgType {
+    common.ApplicationMessage,
+    RequestUserInput,
+    ContextUpdated,
+}
+
+table OutboundDelegateMsg {
+    inbound: OutboundDelegateMsgType(required);
+}
+
+table DelegateResponse {
+  key: DelegateKey(required);
+  values: [OutboundDelegateMsg](required);
+}
+
+table GenerateRandData {
+  wrapped_state: [ubyte](required);
+}
+
+table StreamChunk {
+    stream_id:uint;
+    index:uint;
+    total:uint;
+    data:[ubyte](required);
+}
+
+table Ok {
+  msg:string(required);
+}
+
+table Error {
+  msg:string(required);
+}
+
+union HostResponseType {
+  ContractResponse,
+  DelegateResponse,
+  GenerateRandData,
+  Ok,
+  Error,
+  StreamChunk,
+}
+
+table HostResponse {
+  response:HostResponseType(required);
+}
+
+root_type HostResponse;

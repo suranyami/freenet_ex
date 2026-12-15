@@ -1,0 +1,150 @@
+include "common.fbs";
+namespace client_request;
+
+table DelegateCode {
+    data: [ubyte](required);
+    code_hash:[ubyte](required);
+}
+
+table DelegateKey {
+  key:[ubyte](required);
+  code_hash:[ubyte](required);
+}
+
+table DelegateContext {
+    data:[ubyte](required);
+}
+
+table WasmDelegateV1 {
+    parameters:[ubyte](required);
+    data:DelegateCode(required);
+    key:DelegateKey(required);
+}
+
+union DelegateType {
+    WasmDelegateV1
+}
+
+table DelegateContainer {
+    delegate:DelegateType(required);
+}
+
+table RelatedContract {
+  instance_id:common.ContractInstanceId(required);
+  state:[ubyte](required);
+}
+
+table RelatedContracts {
+  contracts:[RelatedContract](required);
+}
+
+table Put {
+  container:common.ContractContainer(required);
+  wrapped_state:[ubyte](required);
+  related_contracts:RelatedContracts(required);
+  subscribe:bool;
+  blocking_subscribe:bool;
+}
+
+table Update {
+  key:common.ContractKey(required);
+  data:common.UpdateData(required);
+}
+
+table Get {
+  key:common.ContractKey(required);
+  fetch_contract:bool;
+  subscribe:bool;
+  blocking_subscribe:bool;
+}
+
+table Subscribe {
+  key:common.ContractKey(required);
+  summary:[ubyte];
+}
+
+union ContractRequestType {
+  Put,
+  Update,
+  Get,
+  Subscribe
+}
+
+table ClientResponse {
+    data: [ubyte](required);
+}
+
+table UserInputResponse {
+    request_id:uint;
+    response:ClientResponse(required);
+    delegate_context:[ubyte](required);
+}
+
+union InboundDelegateMsgType {
+    common.ApplicationMessage,
+    UserInputResponse,
+}
+
+table InboundDelegateMsg {
+    inbound:InboundDelegateMsgType(required);
+}
+
+table ApplicationMessages {
+    key:DelegateKey(required);
+    params:[ubyte](required);
+    inbound:[InboundDelegateMsg](required);
+}
+
+table RegisterDelegate {
+    delegate:DelegateContainer(required);
+    cipher:[ubyte](required);
+    nonce:[ubyte](required);
+}
+
+table UnregisterDelegate {
+    key:DelegateKey(required);
+}
+
+union DelegateRequestType {
+  ApplicationMessages,
+  RegisterDelegate,
+  UnregisterDelegate
+}
+
+
+table ContractRequest {
+  contract_request:ContractRequestType(required);
+}
+
+table DelegateRequest {
+  delegate_request:DelegateRequestType(required);
+}
+
+table Disconnect {
+  cause:string;
+}
+
+table Authenticate {
+  token:string(required);
+}
+
+table StreamChunk {
+    stream_id:uint;
+    index:uint;
+    total:uint;
+    data:[ubyte](required);
+}
+
+union ClientRequestType {
+    ContractRequest,
+    DelegateRequest,
+    Disconnect,
+    Authenticate,
+    StreamChunk
+}
+
+table ClientRequest {
+    client_request:ClientRequestType(required);
+}
+
+root_type ClientRequest;
