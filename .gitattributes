@@ -1,0 +1,8 @@
+# Generated code is COMMITTED, not ignored: it is the library's actual payload,
+# and a package built from git would otherwise ship without a codec. See
+# docs/DESIGN.md ("Generated code is tracked, not ignored").
+#
+# Marking it generated keeps it out of GitHub's language statistics and collapses
+# it in review — it still shows a diff, which the schema-drift review depends on.
+lib/freenet_ex/wire/** linguist-generated=true
+priv/fbs/*.fbs linguist-vendored=true

@@ -102,3 +102,56 @@ FlatBuffers has no null for a vector; an absent optional `[ubyte]` decodes to `[
 identical to a present-but-empty one. Callers must treat `[]` as absent. This is a
 property of the format, not of the codec, so it cannot be fixed here — only
 documented.
+
+## Generated code is tracked, not ignored
+
+`lib/freenet_ex/wire/` is committed. It is the library's payload: a Hex package is
+built from tracked files, consumers must not need `:flatbuf` and the `.fbs` files
+at *their* build time, and the drift gate (`gen_wire.sh` then
+`git diff --exit-code`) is meaningless against an untracked tree.
+
+`.gitattributes` marks it `linguist-generated` so it collapses in review and stays
+out of language statistics. Diffs still show, which is the point of the gate.
+
+## Generated code is not idiomatic Elixir — measured
+
+`flatbuf` emits working, dependency-free code that no Elixir reviewer would write.
+Including the generated tree in the lint gate produces **1,038 findings** across 83
+files (`mix credo -a --strict`, `lib/freenet_ex/wire` un-excluded):
+
+| Check | Count | Fixable where |
+|---|---|---|
+| `Design.AliasUsage` | 499 | generator: emit `alias` lines for sibling tables instead of fully-qualified calls |
+| `Readability.PreferImplicitTry` | 210 | generator: `def decode do … rescue` instead of `try` wrapping the whole body |
+| `Refactor.Nesting` | 136 | generator: one private function per field instead of one giant `build/2` |
+| `Design.DuplicatedCode` | 83 | generator: move shared boilerplate into the emitted `Wire` helper |
+| `Refactor.RedundantWithClauseResult` | 70 | generator: the verifier's `with` chains |
+| `Refactor.CyclomaticComplexity` | 38 | generator: same fix as `Nesting` |
+| `ModuleLength` | 1 | — (the shared helper) |
+
+Two facts matter here.
+
+**First, most of it is mechanical.** Roughly 75% is three code-generation templates
+(aliases, implicit try, `with` chains), not deep design faults. That is a fix in
+`flatbuf`, not in our repo, and it would improve the output for every user of the
+generator — which is the argument for doing it upstream rather than patching
+generated files locally.
+
+**Second, this is not our style debt.** The tree is excluded from Credo and from
+`mix format` deliberately: linting it reports the *generator's* choices, and would
+turn every schema bump into a pile of findings that drown the real ones. The
+exclusion is the correct default; the upstream templates are the real fix.
+
+If the findings ever need to go to zero, the order of attack is:
+
+1. upstream patches to `flatbuf` (the three templates above), measured with the
+   same command and reported as a before/after count;
+2. generate a **subset** schema — we use about 10 of 56 tables, so a curated
+   `priv/fbs` would cut the tree to ~20 files and remove the duplicated
+   include-types entirely (at the cost of a second thing to keep in sync);
+3. a hand-written binary-native codec for the hot frames, keeping the generated
+   modules for the long tail. Already the plan for `[ubyte]` state payloads.
+
+A post-processing pass over generated `.ex` files is *not* on that list. Regex
+rewriting a generator's output is a maintenance trap that fails silently on the
+next upgrade.

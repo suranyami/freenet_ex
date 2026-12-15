@@ -81,11 +81,42 @@ the generated code; see [ATTRIBUTION.md](ATTRIBUTION.md) for provenance and
 [`scripts/gen_wire.sh`](scripts/gen_wire.sh) for the regeneration command.
 
 ```console
+$ mix deps.get          # the generator is a dev dependency (:flatbuf)
 $ ./scripts/gen_wire.sh
 ```
 
-CI regenerates and fails if the committed output differs, so a schema bump is a
-regeneration plus a reviewable diff.
+**Procedure, exactly.** `gen_wire.sh` deletes `lib/freenet_ex/wire/` and makes two
+`mix flatbuf.gen` calls — one per root schema, because both include `common.fbs`
+and a single namespace would let the colliding `ClientResponse`, `DelegateKey` and
+`StreamChunk` tables overwrite each other. It takes about 3 seconds and is
+**byte-identical when nothing changed**, which is what makes the drift gate
+meaningful:
+
+```console
+$ ./scripts/gen_wire.sh
+$ git status --short            # must be empty; a diff means the codec was stale
+$ mix precommit.fast            # generated code is excluded from format and credo
+$ mix test                      # unit tests only; the node tests need --include node
+```
+
+When to run it: after re-vendoring `priv/fbs/*.fbs` at a new upstream tag, after
+bumping `:flatbuf`, or when CI fails the "Generated files are up to date" step. CI
+runs the same script and `git diff --exit-code`, so a schema bump is a regeneration
+plus a reviewable diff, and a stale codec cannot merge silently.
+
+**Is `lib/freenet_ex/wire/` gitignored? No.** It is committed, deliberately:
+
+- it is the library's payload — a Hex package is built from tracked files, so
+  ignoring it ships a client with no codec;
+- consumers install from the tarball, and regenerating at *their* build time would
+  require `:flatbuf`, the `.fbs` files and network access in everyone's dependency
+  graph;
+- the drift gate compares against tracked content; with the tree ignored,
+  `git diff` is always empty and the gate is decorative;
+- it is 83 files and 964 KB — small enough that review cost is not the argument.
+
+`.gitattributes` marks it `linguist-generated` so GitHub collapses it and keeps it
+out of language statistics, while still showing diffs where they matter.
 
 One wrinkle worth knowing: `client_request.fbs` and `host_response.fbs` both
 `include "common.fbs"`, and the generator inlines included types into whichever

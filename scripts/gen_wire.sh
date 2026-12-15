@@ -12,6 +12,13 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# The generator is a dev dependency, and its Mix task does not exist until deps
+# are fetched and compiled. Failing with a clear message beats "task not found".
+if ! mix help flatbuf.gen >/dev/null 2>&1; then
+  echo "flatbuf.gen is unavailable — run 'mix deps.get && mix compile' first" >&2
+  exit 1
+fi
+
 rm -rf lib/freenet_ex/wire
 
 mix flatbuf.gen priv/fbs/client_request.fbs \
