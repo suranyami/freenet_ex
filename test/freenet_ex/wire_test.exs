@@ -16,27 +16,21 @@ defmodule FreenetEx.WireTest do
 
   use ExUnit.Case, async: true
 
-  alias FreenetEx.Wire.ClientRequest.{
-    ClientRequest,
-    ClientRequestType,
-    ContractInstanceId,
-    ContractKey,
-    ContractRequest,
-    ContractRequestType,
-    Get
-  }
-
-  alias FreenetEx.Wire.HostResponse.{
-    ContractResponse,
-    ContractResponseType,
-    GetResponse,
-    HostResponse,
-    HostResponseType,
-    PutResponse
-  }
-
+  alias FreenetEx.Wire.ClientRequest.ClientRequest
+  alias FreenetEx.Wire.ClientRequest.ClientRequestType
+  alias FreenetEx.Wire.ClientRequest.ContractInstanceId
+  alias FreenetEx.Wire.ClientRequest.ContractKey
+  alias FreenetEx.Wire.ClientRequest.ContractRequest
+  alias FreenetEx.Wire.ClientRequest.ContractRequestType
+  alias FreenetEx.Wire.ClientRequest.Get
   alias FreenetEx.Wire.HostResponse.ContractInstanceId, as: HostInstanceId
   alias FreenetEx.Wire.HostResponse.ContractKey, as: HostContractKey
+  alias FreenetEx.Wire.HostResponse.ContractResponse
+  alias FreenetEx.Wire.HostResponse.ContractResponseType
+  alias FreenetEx.Wire.HostResponse.GetResponse
+  alias FreenetEx.Wire.HostResponse.HostResponse
+  alias FreenetEx.Wire.HostResponse.HostResponseType
+  alias FreenetEx.Wire.HostResponse.PutResponse
 
   @instance_id :binary.copy(<<7>>, 32)
   @code_hash :binary.copy(<<0xAB>>, 32)
@@ -44,7 +38,7 @@ defmodule FreenetEx.WireTest do
   defp client_key(code) do
     %ContractKey{
       instance: %ContractInstanceId{data: FreenetEx.bin_to_wire(@instance_id)},
-      code: if(code, do: FreenetEx.bin_to_wire(@code_hash), else: nil)
+      code: if(code, do: FreenetEx.bin_to_wire(@code_hash))
     }
   end
 
@@ -102,8 +96,7 @@ defmodule FreenetEx.WireTest do
 
       assert {:ok, bin} =
                ClientRequest.encode(%ClientRequest{
-                 client_request:
-                   {:ContractRequest, %ContractRequest{contract_request: {:Get, get}}}
+                 client_request: {:ContractRequest, %ContractRequest{contract_request: {:Get, get}}}
                })
 
       assert {:ok, decoded} = ClientRequest.decode(bin)
@@ -126,8 +119,7 @@ defmodule FreenetEx.WireTest do
         response:
           {:ContractResponse,
            %ContractResponse{
-             contract_response:
-               {:GetResponse, %GetResponse{key: host_key(), state: FreenetEx.bin_to_wire(state)}}
+             contract_response: {:GetResponse, %GetResponse{key: host_key(), state: FreenetEx.bin_to_wire(state)}}
            }}
       }
 
@@ -146,14 +138,15 @@ defmodule FreenetEx.WireTest do
       original = %HostResponse{
         response:
           {:ContractResponse,
-           %ContractResponse{contract_response: {:PutResponse, %PutResponse{key: host_key()}}}}
+           %ContractResponse{
+             contract_response: {:PutResponse, %PutResponse{key: host_key()}}
+           }}
       }
 
       assert {:ok, bin} = HostResponse.encode(original)
       assert {:ok, decoded} = HostResponse.decode(bin)
 
-      assert {:ContractResponse,
-              %ContractResponse{contract_response: {:PutResponse, %PutResponse{}}}} =
+      assert {:ContractResponse, %ContractResponse{contract_response: {:PutResponse, %PutResponse{}}}} =
                decoded.response
     end
 
@@ -163,8 +156,7 @@ defmodule FreenetEx.WireTest do
           {:ContractResponse,
            %ContractResponse{
              contract_response:
-               {:GetResponse,
-                %GetResponse{key: host_key(), state: FreenetEx.bin_to_wire(<<1, 2, 3, 4>>)}}
+               {:GetResponse, %GetResponse{key: host_key(), state: FreenetEx.bin_to_wire(<<1, 2, 3, 4>>)}}
            }}
       }
 

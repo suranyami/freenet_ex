@@ -1,5 +1,6 @@
 defmodule FreenetExTest do
   use ExUnit.Case, async: true
+
   doctest FreenetEx
 
   test "bin_to_wire/1 and wire_to_bin/1 are inverse" do

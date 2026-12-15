@@ -7,5 +7,6 @@
     "{config,test}/**/*.{ex,exs}",
     "lib/*.ex",
     "lib/freenet_ex/*.ex"
-  ]
+  ],
+  plugins: [Styler]
 ]

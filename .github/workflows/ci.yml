@@ -41,14 +41,18 @@ jobs:
       - name: Compile (warnings as errors)
         run: mix compile --warnings-as-errors
 
+      - name: Credo (strict)
+        run: mix credo --strict
+
       - name: Test
         run: mix test
 
-      - name: Generated codec is up to date with the vendored schemas
+      - name: Generated files are up to date
         run: |
           ./scripts/gen_wire.sh
-          git diff --exit-code -- lib/freenet_ex/wire \
-            || { echo "::error::Generated wire code is stale — run ./scripts/gen_wire.sh and commit the result"; exit 1; }
+          mix usage_rules.sync --yes
+          git diff --exit-code -- lib/freenet_ex/wire AGENTS.md \
+            || { echo "::error::Generated files are stale — run ./scripts/gen_wire.sh and mix usage_rules.sync, then commit"; exit 1; }
 
       - name: Build docs
         run: mix docs

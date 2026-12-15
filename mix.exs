@@ -15,7 +15,8 @@ defmodule FreenetEx.MixProject do
       package: package(),
       name: "FreenetEx",
       source_url: @source_url,
-      docs: docs()
+      docs: docs(),
+      usage_rules: usage_rules()
     ]
   end
 
@@ -29,6 +30,11 @@ defmodule FreenetEx.MixProject do
     [
       {:gun, "~> 2.1"},
       {:flatbuf, "~> 0.1.0", only: [:dev, :test], runtime: false},
+      # Tooling. dev/test only, never in the release path.
+      {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
+      {:styler, "~> 1.12", only: [:dev, :test], runtime: false},
+      {:usage_rules, "~> 1.3", only: :dev},
+      {:igniter, "~> 0.6", only: :dev},
       {:ex_doc, "~> 0.34", only: :dev, runtime: false}
     ]
   end
@@ -50,6 +56,16 @@ defmodule FreenetEx.MixProject do
         "Freenet" => "https://freenet.org",
         "Manual" => "https://freenet.org/build/manual/"
       }
+    ]
+  end
+
+  # AGENTS.md is generated: the config below is the source of truth and
+  # `mix usage_rules.sync` rewrites the managed sections. Hand-written content
+  # above the managed markers is preserved.
+  defp usage_rules do
+    [
+      file: "AGENTS.md",
+      usage_rules: [:elixir, :otp]
     ]
   end
 

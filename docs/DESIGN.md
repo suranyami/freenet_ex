@@ -62,6 +62,29 @@ contract state. Options, in order of preference:
 Do not pre-optimise this: measure against a real node first. The integration
 suite is what produces the numbers.
 
+## Responses can arrive out of order — FIFO correlation is unsafe
+
+The TypeScript SDK settles the Nth pending `get()` with the Nth `GetResponse`.
+That is only sound if the node answers in request order, and **it does not**. The
+node runs each request concurrently and replies as each finishes, so a slower
+request issued first can be answered after a faster one issued second.
+
+Measured against `freenet-core` v0.2.177: two `Get`s sent back to back for random
+instance ids, with registrations 1.5 s apart in the node log, were answered
+1.3 s apart **in the opposite order**.
+
+That makes a positional queue a correctness bug, not just a race: a caller can be
+handed another caller's response. The fix is to correlate on the identity the
+response carries — `NotFound.instance_id`, or `key.instance` on a `GetResponse`,
+`PutResponse`, `UpdateResponse`, `SubscribeResponse` or `UpdateNotification` —
+and fall back to insertion order only for frames that carry no identity (`Ok`,
+`Error`). `FreenetEx.ClientTest` has the failing case pinned as a skipped test
+until that lands.
+
+Worth reporting upstream: the SDK's documented request-ordering rule ("do not run
+several `get()` calls concurrently") is a workaround for this, and it does not
+cover callers who are serialized internally but overlap in flight.
+
 ## Absent and empty vectors are indistinguishable
 
 FlatBuffers has no null for a vector; an absent optional `[ubyte]` decodes to `[]`,
