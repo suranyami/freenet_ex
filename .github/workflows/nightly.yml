@@ -1,0 +1,109 @@
+name: Nightly node suite
+
+# The :node tests prove the wire format against the reference implementation
+# (freenet-core). They are excluded from pull requests because they are slow and
+# network-bound — see docs/CI.md. This workflow runs them once a night against a
+# pinned node, and on demand.
+on:
+  schedule:
+    # 19:17 UTC = 06:17 Australia/Sydney (AEDT), so a night's failures are waiting
+    # in the morning rather than arriving in the middle of the day.
+    - cron: "17 19 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  node:
+    name: Integration against a pinned node
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      FREENET_VERSION: v0.2.178
+      FREENET_BASE: https://github.com/freenet/freenet-core/releases/download
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "27"
+          elixir-version: "1.18"
+
+      - name: Restore deps and _build
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+          key: ${{ runner.os }}-mix-nightly-${{ hashFiles('mix.lock') }}
+
+      - run: mix deps.get
+
+      - name: Download and verify the pinned node
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/node"
+          cd "$RUNNER_TEMP/node"
+          curl -fsSL -O "$FREENET_BASE/$FREENET_VERSION/freenet-x86_64-unknown-linux-musl.tar.gz"
+          curl -fsSL -O "$FREENET_BASE/$FREENET_VERSION/SHA256SUMS.txt"
+          grep 'freenet-x86_64-unknown-linux-musl.tar.gz' SHA256SUMS.txt | sha256sum -c -
+          tar -xzf freenet-x86_64-unknown-linux-musl.tar.gz freenet
+          chmod +x freenet
+          ./freenet --version
+
+      - name: Start the node on loopback
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/node/freenet" network \
+            --ws-api-address 127.0.0.1 --ws-api-port 7509 \
+            --data-dir "$RUNNER_TEMP/node/data" \
+            --log-dir "$RUNNER_TEMP/node/logs" \
+            --hosting-disk-pct 0.05 \
+            --disable-auto-update > "$RUNNER_TEMP/node/stdout.log" 2>&1 &
+          for i in $(seq 1 60); do
+            code="$(curl -s -o /dev/null -m 2 -w '%{http_code}' http://127.0.0.1:7509/ || true)"
+            if [ "$code" = "200" ]; then
+              echo "node API up after ${i}s"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::node API did not come up within 60s"
+          tail -40 "$RUNNER_TEMP/node/stdout.log"
+          exit 1
+
+      # The API answers before the node has joined the ring, and a node with no
+      # peers fails every lookup. Measured locally: a node started 2 s earlier with
+      # 0 peers failed the suite 5/5; the same node reporting 3 peers answered in
+      # 3 s. So readiness is "has peers", not "port open".
+      - name: Wait for the node to have peers
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 120); do
+            title="$(curl -s -m 2 http://127.0.0.1:7509/ | grep -o '<title>[^<]*' | head -1 || true)"
+            peers="$(echo "$title" | grep -oE '[0-9]+ peers' | head -1 | cut -d' ' -f1 || true)"
+            if [ -n "${peers:-}" ] && [ "$peers" -ge 1 ]; then
+              echo "node has peers after ${i}s: $title"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::node never reported a peer within 120s"
+          tail -40 "$RUNNER_TEMP/node/stdout.log"
+          exit 1
+
+      - name: Run the :node suite
+        run: mix test --include node
+
+      # The first thing to read when this job goes red: the node's own log says
+      # whether a frame was rejected, a lookup timed out, or the node fell over.
+      - name: Upload node logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: node-logs
+          path: ${{ runner.temp }}/node/logs
+          if-no-files-found: ignore

@@ -65,8 +65,9 @@ Honest list, so it does not get rediscovered as a surprise:
   live node, which makes those tests slow and occasionally flaky. A seam that injects
   frames would make the hardest behaviour deterministic — the highest-value test
   work outstanding.
-- **No `:node` suite in CI.** Deliberate, for now: see [`CI.md`](CI.md). A nightly
-  job running a pinned node is the obvious next step.
+- **The `:node` suite runs nightly, not per pull request.** See [`CI.md`](CI.md): a
+  pinned node, a peer-readiness wait, and node logs as an artifact on failure. Per-PR
+  it stays manual, because it is slow and network-bound.
 - **No decision records beyond `DESIGN.md`.** That file is "decisions and their
   rejected alternatives", which is an ADR log in one place. Split it into numbered
   ADRs if it outgrows a page.

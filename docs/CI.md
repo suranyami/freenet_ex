@@ -21,7 +21,26 @@ Two failures are never bugs in the change:
   the output.
 - **Formatting.** Run `mix format`; do not argue with Styler in review.
 
-## What CI does not run
+## Nightly: the `:node` suite
+
+`.github/workflows/nightly.yml` runs the `:node` tests once a night (19:17 UTC,
+06:17 Sydney) and on demand (`gh workflow run nightly.yml`). It downloads the pinned
+node, verifies its checksum, starts it on loopback, waits until it reports peers,
+runs `mix test --include node`, and uploads the node's logs as an artifact when it
+fails.
+
+Two things that will bite anyone rebuilding that workflow:
+
+- **Readiness is "has peers", not "port open".** The HTTP API answers within seconds
+  of start; the node joins the ring after that. Measured locally: a node started 2 s
+  earlier with 0 peers failed the suite 5/5; the same node reporting 3 peers answered
+  in 3 s. The workflow polls the dashboard title for `N peers` before testing.
+- **One node per host.** A second node collides on its UDP network port
+  (`Failed to bind UDP socket to [::]:55683: Address in use`) and exits. Fine on a CI
+  runner; means you cannot reproduce the nightly beside a running dev node without
+  stopping it first.
+
+## What CI does not run per pull request
 
 The `:node`-tagged tests — anything that needs a running Freenet node — do not run
 on pull requests. They are the tests that prove the wire format against the
