@@ -51,11 +51,23 @@ automate it or write it down.
 
 ## Watching without refreshing
 
-Triage should be a read, not a habit. The intended setup is a scheduled Hermes job
-that checks the repository (new issues, new pull requests, red runs) and reports to
-Matrix with links — the same pattern as the existing cron jobs on `itx`. Nothing in
-this repository depends on it; it changes how quickly a red build is noticed, not
-whether it is correct.
+Triage should be a read, not a habit. A Hermes cron job on `itx` checks GitHub once
+a morning and posts a short brief to Matrix:
+
+- **Room:** `#freenet-ex:matrix.suranyami.com` — dedicated, unencrypted (a
+  notification room, so it holds no secrets).
+- **Job:** `freenet_ex factory — repo watch`, daily at 07:45 Australia/Sydney,
+  running `~/.hermes/scripts/freenet-ex-watch.py`. Manage with
+  `hermes cron list | edit | run | pause`.
+- **Quiet days** still produce one line ("No new activity on freenet_ex — N open
+  issues, M open PRs, CI and nightly green"), so silence always means the job is
+  broken, never that nothing happened.
+- **What it reports:** open issues and pull requests (new ones marked), workflow
+  runs from the last 24 h that did not succeed with links, and the latest conclusion
+  of each workflow. It never writes to the repository.
+
+Nothing in this repository depends on the watcher; it changes how quickly a red
+build is noticed, not whether it is correct.
 
 ## Known gaps
 

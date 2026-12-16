@@ -120,6 +120,19 @@ identical to a present-but-empty one. `Bytes.to_optional_binary/1` therefore ret
 `nil` for both, which is right for `ContractKey.code` and must stay documented
 everywhere a caller might expect to distinguish them.
 
+## Decision records
+
+This file is the decision log: each section names a choice, the alternative
+rejected, and why — which is what an ADR (Architecture Decision Record) is, in one
+place rather than numbered files.
+
+Agreed convention: keep it this way while it fits a page. When it outgrows one,
+split into `docs/adr/NNNN-short-title.md` in Nygard's shape — Title, Status,
+Context, Decision, Consequences — one decision per file. ADRs are immutable: a
+changed decision gets a new record whose Status says it supersedes the old one,
+and the old one stays for its context. That is what lets a later reader tell a
+choice from an oversight, which matters more for agents than for humans.
+
 ## What would change this design
 
 - **`flatbuffer` is unreleased or abandoned.** The fallback is a fork pinned by git
