@@ -79,8 +79,13 @@ and the diff at a re-vendor is only upstream's change.
 seven fields and fails with `{:type_not_found, "client_request.uint32"}` — so
 `scripts/derive_schemas.sh` writes an alias-normalised copy into
 `priv/fbs/derived/`, which is what the codec compiles. The transform is mechanical,
-CI re-runs it and fails on a diff, and it should be deleted the day the alias
-support lands upstream.
+CI re-runs it and fails on a diff.
+
+The proper fix is upstream and has been sent: [jallum/flatbuffer#19](https://github.com/jallum/flatbuffer/pull/19)
+(ten clauses in the parser, tests, verified against these unmodified schemas). When
+a `flatbuffer` release carries it, bump the dep, point the codec at `priv/fbs`,
+delete `priv/fbs/derived/` and the script, drop the CI step, and delete this
+section.
 
 Rejected: patching the vendored files in place (destroys the provenance claim), or
 hand-writing the tables (56 of them — the transcription errors would live in the

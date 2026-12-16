@@ -12,7 +12,11 @@
 # `priv/fbs/derived/`, which is what `FreenetEx.Wire.*` compiles. The transform is
 # mechanical and CI re-runs it and diffs, so it cannot drift.
 #
-# Delete this whole mechanism once the alias support lands upstream.
+# Delete this whole mechanism once the alias support lands upstream: see
+# https://github.com/jallum/flatbuffer/pull/19 (opened 2026-12-16). When a
+# flatbuffer release with that change is available: bump the dependency, point
+# @schema_dir at priv/fbs (not priv/fbs/derived), delete priv/fbs/derived and this
+# script, and drop the "Derived files are up to date" step from CI.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

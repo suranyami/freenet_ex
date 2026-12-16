@@ -25,8 +25,12 @@ FlatBuffers type aliases (`uint32` → `uint`, and the rest of the
 0.6.1 (MIT) rejects them. Seven fields in `freenet-stdlib` use `uint32`.
 
 The transform is mechanical and CI re-runs it and fails on a diff, so the derived
-copy cannot drift from the vendored original. Delete this mechanism once the alias
-support lands upstream.
+copy cannot drift from the vendored original.
+
+Alias support is upstreamed as
+[jallum/flatbuffer#19](https://github.com/jallum/flatbuffer/pull/19); when a
+release carries it, this copy, `scripts/derive_schemas.sh` and the CI drift step
+are deleted and the codec reads `priv/fbs/` directly.
 
 ## Codec
 
